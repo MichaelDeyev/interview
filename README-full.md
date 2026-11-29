@@ -6064,6 +6064,105 @@ create table accounts (
 
 ---
 
+## 13. Блиц: задачи на запросы
+
+Задачи на учебной схеме из [§0](#0-учебная-схема) ([sql/seed.sql](sql/seed.sql)). Результаты проверены в PostgreSQL на этих данных.
+
+<details><summary>S-1. Для каждого отдела — название, число сотрудников, средняя зарплата; отделы без сотрудников тоже, с нулём. Сортировка по числу сотрудников по убыванию.</summary>
+
+```sql
+select d.name, count(e.id) as cnt, round(avg(e.salary)) as avg_salary
+from departments d
+left join employees e on e.department_id = d.id
+group by d.id, d.name
+order by cnt desc;
+```
+
+| name | cnt | avg_salary |
+|---|---|---|
+| Разработка | 6 | 258333 |
+| Аналитика | 4 | 222500 |
+| Продажи | 4 | 148750 |
+| Юристы | 0 | |
+
+Подвохи:
+- **Порядок в `LEFT JOIN`.** Слева — таблица, все строки которой нужны, то есть `departments`. Если написать `from employees left join departments`, «Юристы» пропадут, зато появится строка с `name = NULL` и тремя сотрудниками без отдела.
+- **`count(e.id)`, а не `count(*)`.** Для отдела без сотрудников `LEFT JOIN` даёт одну строку с `NULL` справа, и `count(*)` посчитает её как 1. `count(колонка)` пропускает `NULL`.
+- **`group by d.id, d.name`**, а не только по имени: два отдела с одинаковым названием не должны склеиться.
+- `avg` для пустого отдела — `NULL`. Если нужен 0 — `coalesce(avg(...), 0)`.
+</details>
+
+<details><summary>S-2. Что вернёт select name from employees where id not in (select manager_id from employees)? Как правильно?</summary>
+
+**Ноль строк.** У CEO и у сотрудника 17 `manager_id = NULL`, и он попадает в подзапрос. `x NOT IN (2, 3, NULL)` раскрывается в `x <> 2 AND x <> 3 AND x <> NULL`. Последнее сравнение даёт `NULL`, всё выражение — `NULL` или `false`, а `WHERE` пропускает только `true`. Одного `NULL` в подзапросе достаточно, чтобы `NOT IN` не вернул ничего.
+
+Правильно — `NOT EXISTS`. Он не ломается на `NULL`, и планировщик превращает его в anti-join:
+
+```sql
+select name from employees e
+where not exists (select 1 from employees s where s.manager_id = e.id);
+```
+
+Или отфильтровать `NULL` в подзапросе: `where id not in (select manager_id from employees where manager_id is not null)`. Третий вариант — `left join ... where s.id is null` ([§4, anti-join](#anti-join-найти-то-чего-нет)). Результат — 12 сотрудников, у которых нет подчинённых.
+</details>
+
+<details><summary>S-3. Для каждого клиента с оплаченными заказами — имя, сумма оплат и доля в общей оплаченной выручке в % (один знак). Без подзапроса для общей суммы.</summary>
+
+```sql
+select c.name,
+       sum(o.amount) as paid,
+       round(100.0 * sum(o.amount) / sum(sum(o.amount)) over (), 1) as share_pct
+from customers c
+join orders o on o.customer_id = c.id
+where o.status = 'PAID'
+group by c.id, c.name
+order by paid desc;
+```
+
+| name | paid | share_pct |
+|---|---|---|
+| ООО Ромашка | 71300.00 | 66.5 |
+| Белова Вера | 11600.00 | 10.8 |
+| Алексеев Борис | 11000.50 | 10.3 |
+| … | | |
+
+Ключевой приём — **оконная функция поверх агрегата**: `sum(sum(o.amount)) over ()`. Внутренний `sum` считается по группе, то есть по клиенту. Окно выполняется **после** `GROUP BY` ([§1](#1-порядок-выполнения-запроса--главное-что-нужно-понять)) и суммирует уже готовые суммы по всем строкам результата, потому что `over ()` пустое. Так общая сумма оказывается в каждой строке без подзапроса.
+
+Подвохи:
+- `LEFT JOIN` + `where o.status = 'PAID'` — это фактически `INNER JOIN`: условие на правую таблицу в `WHERE` отбрасывает строки с `NULL` ([§4](#подвох-условие-в-on-и-в-where-при-left-join)). Здесь нужны только клиенты с оплатами, поэтому честнее писать `JOIN`.
+- `100.0`, а не `100`, чтобы не получить целочисленное деление, если суммы целые.
+- Группировать по `c.id`: «Алексеев Борис» и «Борис Алексеев» — разные клиенты, а однофамильцы с одинаковым именем склеились бы.
+</details>
+
+<details><summary>S-4. Для каждого клиента — оплаченный заказ, на котором нарастающая сумма оплат впервые превысила 20 000: клиент, id заказа, дата, нарастающая сумма.</summary>
+
+Разбить на шаги: сначала нарастающий итог по каждому клиенту (§7), потом найти строку, где он «перешагнул» порог.
+
+```sql
+with r as (
+    select o.customer_id, o.id, o.amount, o.created_at,
+           sum(o.amount) over (partition by o.customer_id
+                               order by o.created_at, o.id) as running
+    from orders o
+    where o.status = 'PAID'
+)
+select c.name, r.id as order_id, r.created_at, r.running
+from r
+join customers c on c.id = r.customer_id
+where r.running > 20000
+  and r.running - r.amount <= 20000   -- до этого заказа порог ещё не был превышен
+order by c.name;
+```
+
+Результат — одна строка: «ООО Ромашка», заказ 5 от 02.02.2026, 37 000 (15 000 + 22 000). Остальные клиенты до 20 000 не дошли: у Беловой 11 600, у Алексеева 11 000,50.
+
+Разбор:
+- `partition by customer_id` — отдельный итог для каждого клиента; `order by created_at` — нарастание по времени.
+- `id` в `order by` окна нужен на случай двух заказов в одну секунду. По умолчанию рамка окна — `RANGE`, и строки с одинаковым значением сортировки суммируются вместе.
+- Фильтровать по оконной функции можно только **снаружи** (CTE или подзапрос), в `WHERE` того же запроса нельзя ([§7](#фильтр-по-оконной-функции--только-снаружи)).
+- `running - amount <= 20000` — «итог до этого заказа ещё не превышал порог». Работает, потому что суммы положительные. Универсальный вариант — взять первую строку среди `running > 20000`: `distinct on (customer_id) ... order by customer_id, created_at, id` или `row_number() = 1`.
+</details>
+
 ## Где тренироваться
 
 - [sql-ex.ru](https://sql-ex.ru) — классический русскоязычный задачник.

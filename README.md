@@ -17,7 +17,7 @@
 | [Kotlin](kotlin.md) | null-безопасность, data/sealed-классы, расширения, scope-функции, корутины и Flow, Kotlin + Spring/JPA, блиц по inline и reified |
 | [Spring и Spring Boot](spring.md) | IoC/DI, бины и жизненный цикл, прокси и AOP, `@Transactional`, автоконфигурация, MVC, WebFlux, Security |
 | [JPA, Hibernate, Spring Data](hibernate.md) | состояния сущности, dirty checking, N+1, LazyInitializationException, кэши, batch, блокировки |
-| [**SQL**](sql.md) | порядок выполнения, NULL, JOIN, группировка, оконные функции, 13 задач с решениями, блиц по PostgreSQL (блокировки, партиции, bloat) |
+| [**SQL**](sql.md) | порядок выполнения, NULL, JOIN, группировка, оконные функции, 13 задач с решениями, блиц по PostgreSQL (блокировки, партиции, bloat), блиц-задачи на запросы |
 | [**Базы данных (PostgreSQL)**](databases.md) | ACID, аномалии и уровни изоляции, MVCC, индексы, EXPLAIN, блокировки, пагинация, масштабирование |
 | [**Kafka**](kafka.md) | партиции, репликация, продюсер и acks, consumer group, гарантии доставки, DLT, Spring Kafka, вопросы, блиц по надёжности и exactly once |
 | [Микросервисы](microservices.md) | CAP, синхронное и асинхронное общение, Resilience4j, outbox, saga, идемпотентность, кэш, наблюдаемость |
@@ -104,6 +104,7 @@
 - Оптимистичная и пессимистичная блокировка? → [databases](databases.md#lost-update-в-read-committed--частый-вопрос)
 - Пагинация offset и keyset? → [databases](databases.md#8-пагинация-offset-vs-keyset-seek)
 - Deadlock при встречных переводах, lost update, запрос без ключа партиционирования, bloat после DELETE? → [sql](sql.md#12-блиц-postgresql-на-собеседовании)
+- Отделы с нулём сотрудников, `NOT IN` с `NULL`, доля клиента в выручке, когда нарастающая сумма впервые превысила порог? → [sql](sql.md#13-блиц-задачи-на-запросы)
 - acks=all при min.insync.replicas=1, повторная доставка платежа, exactly once за минуту? → [kafka](kafka.md#13-блиц-надёжность-и-exactly-once)
 - Пробы при медленном старте, что такое Service и как запрос находит под, зачем Istio? → [devops](devops.md#блиц-kubernetes-и-istio)
 - Дождаться пяти загрузок при старте, лимит 10 вызовов, вечный `while (!stopped)`, счётчик на `ConcurrentHashMap`, потоки vs корутины vs виртуальные потоки? → [concurrency](concurrency.md#15-блиц-многопоточность-на-практике)
