@@ -13,7 +13,7 @@
 | [Java Core](java-core.md) | `Object`, equals/hashCode, String, обёртки, исключения, интерфейсы, generics, Stream API, Optional, Java 17–25, records |
 | [Коллекции и структуры данных](collections.md) | иерархия, сложность операций, устройство HashMap, TreeMap, WeakHashMap, fail-fast, деревья, блиц по HashMap |
 | [JVM](jvm.md) | области памяти, сборщики мусора (G1, ZGC), GC roots, загрузчики классов, JIT, JVM в контейнере |
-| [**Многопоточность**](concurrency.md) | JMM и happens-before, volatile, synchronized, локи, CAS, ConcurrentHashMap, пулы, CompletableFuture, виртуальные потоки, задачи, блиц по синхронизаторам |
+| [**Многопоточность**](concurrency.md) | JMM и happens-before, volatile, synchronized, локи, CAS, ConcurrentHashMap, пулы, CompletableFuture, виртуальные потоки, задачи, блиц (синхронизаторы, видимость, ConcurrentHashMap, потоки и корутины) |
 | [Kotlin](kotlin.md) | null-безопасность, data/sealed-классы, расширения, scope-функции, корутины и Flow, Kotlin + Spring/JPA, блиц по inline и reified |
 | [Spring и Spring Boot](spring.md) | IoC/DI, бины и жизненный цикл, прокси и AOP, `@Transactional`, автоконфигурация, MVC, WebFlux, Security |
 | [JPA, Hibernate, Spring Data](hibernate.md) | состояния сущности, dirty checking, N+1, LazyInitializationException, кэши, batch, блокировки |
@@ -106,7 +106,7 @@
 - Deadlock при встречных переводах, lost update, запрос без ключа партиционирования, bloat после DELETE? → [sql](sql.md#12-блиц-postgresql-на-собеседовании)
 - acks=all при min.insync.replicas=1, повторная доставка платежа, exactly once за минуту? → [kafka](kafka.md#13-блиц-надёжность-и-exactly-once)
 - Пробы при медленном старте, что такое Service и как запрос находит под, зачем Istio? → [devops](devops.md#блиц-kubernetes-и-istio)
-- Дождаться пяти загрузок при старте, ограничить 10 одновременных вызовов? → [concurrency](concurrency.md#15-блиц-синхронизаторы-на-практике)
+- Дождаться пяти загрузок при старте, лимит 10 вызовов, вечный `while (!stopped)`, счётчик на `ConcurrentHashMap`, потоки vs корутины vs виртуальные потоки? → [concurrency](concurrency.md#15-блиц-многопоточность-на-практике)
 - Почему не компилируется `T::class`, что делает `inline` и когда его не ставить? → [kotlin](kotlin.md#блиц-inline-и-reified)
 - `put` в `HashMap` по шагам, расширение, изменённый ключ? → [collections](collections.md#11-блиц-hashmap-изнутри)
 - Партиционирование, шардирование, репликация? → [databases](databases.md#9-масштабирование)
