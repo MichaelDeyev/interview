@@ -26,7 +26,7 @@
 | [Тестирование](testing.md) | пирамида, JUnit 5, Mockito, Spring-тесты, Testcontainers, нагрузочное тестирование |
 | [Сборка и DevOps](devops.md) | Maven/Gradle, Git, Docker, Kubernetes, CI/CD, Istio, блиц по Kubernetes и Istio |
 | [**Алгоритмы**](algorithms.md) | Big O, от лобового решения к оптимальному, таблицы выбора приёма, 16 приёмов с шаблонами на Java, протокол live coding и шпаргалка, секция в Яндексе, план на неделю, 12 задач |
-| [System design](system-design.md) | план ответа, сервис уведомлений, переводы, rate limiter |
+| [System design](system-design.md) | план ответа, сервис уведомлений, переводы, rate limiter, разбор задачи «перевод по номеру телефона» с таймингом на 25 минут |
 | [**AI в backend**](ai.md) | LLM и токены, эмбеддинги и pgvector, RAG, tool calling, агенты и harness, MCP, Spring AI, evals, prompt injection |
 | [Нетехнические вопросы](behavioral.md) | рассказ о себе, STAR, вопросы техлиду, вопросы работодателю |
 | [Вопросы для интервьюера](my-questions/my-interview-questions.md) | набор вопросов для проведения собеседования с кандидатом |
@@ -105,6 +105,7 @@
 - Пагинация offset и keyset? → [databases](databases.md#8-пагинация-offset-vs-keyset-seek)
 - Deadlock при встречных переводах, lost update, запрос без ключа партиционирования, bloat после DELETE? → [sql](sql.md#12-блиц-postgresql-на-собеседовании)
 - Отделы с нулём сотрудников, `NOT IN` с `NULL`, доля клиента в выручке, когда нарастающая сумма впервые превысила порог? → [sql](sql.md#13-блиц-задачи-на-запросы)
+- Спроектировать перевод по номеру телефона: нагрузка, упор в лимит АБС, идемпотентность, таймаут, техокно? → [system-design](system-design.md#блиц-перевод-по-номеру-телефона-внутри-банка-репетиция)
 - acks=all при min.insync.replicas=1, повторная доставка платежа, exactly once за минуту? → [kafka](kafka.md#13-блиц-надёжность-и-exactly-once)
 - Пробы при медленном старте, что такое Service и как запрос находит под, зачем Istio? → [devops](devops.md#блиц-kubernetes-и-istio)
 - Дождаться пяти загрузок при старте, лимит 10 вызовов, вечный `while (!stopped)`, счётчик на `ConcurrentHashMap`, потоки vs корутины vs виртуальные потоки? → [concurrency](concurrency.md#15-блиц-многопоточность-на-практике)
