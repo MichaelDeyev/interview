@@ -27,7 +27,7 @@
 | [Сборка и DevOps](devops.md) | Maven/Gradle, Git, Docker, Kubernetes, CI/CD, Istio, блицы: Kubernetes и Istio, эксплуатация и CI/CD |
 | [**Алгоритмы**](algorithms.md) | Big O, от лобового решения к оптимальному, таблицы выбора приёма, 16 приёмов с шаблонами на Java, протокол live coding и шпаргалка, секция в Яндексе, план на неделю, 12 задач |
 | [System design](system-design.md) | план ответа, сервис уведомлений, переводы, rate limiter, разборы задач «перевод по номеру телефона» и «онлайн-редактор кода» с таймингом на 25 минут |
-| [**AI в backend**](ai.md) | LLM и токены, эмбеддинги и pgvector, RAG, tool calling, агенты и harness, MCP, Spring AI, evals, prompt injection |
+| [**AI в backend**](ai.md) | LLM и токены, эмбеддинги и pgvector, RAG, tool calling, агенты и harness, MCP, Spring AI, evals, prompt injection, секция с AI-ассистентом на собеседовании |
 | [Нетехнические вопросы](behavioral.md) | рассказ о себе, STAR, вопросы техлиду, вопросы работодателю |
 | [Вопросы для интервьюера](my-questions/my-interview-questions.md) | набор вопросов для проведения собеседования с кандидатом |
 
@@ -112,6 +112,7 @@
 - `Sequence` vs `List`, что выведет extension для наследника, `open` и final? → [kotlin](kotlin.md#блиц-sequence-extension-и-open)
 - `final`-класс с `@Cacheable` и self-invocation, конструктор vs поле, локальный кэш на нескольких подах? → [spring](spring.md#13-блиц-ревью-spring-кода)
 - Спроектировать совместный онлайн-редактор: OT/CRDT, WebSocket и маршрутизация по комнате? → [system-design](system-design.md#блиц-онлайн-редактор-кода-совместное-редактирование)
+- Секция с AI-ассистентом: что уточнить, что оценивают, порядок работы, частые ошибки? → [ai](ai.md#13-секция-с-ai-ассистентом-вайбкодинг-на-собеседовании)
 - acks=all при min.insync.replicas=1, повторная доставка платежа, exactly once за минуту? → [kafka](kafka.md#13-блиц-надёжность-и-exactly-once)
 - Пробы при медленном старте, что такое Service и как запрос находит под, зачем Istio? → [devops](devops.md#блиц-kubernetes-и-istio)
 - Дождаться пяти загрузок при старте, лимит 10 вызовов, вечный `while (!stopped)`, счётчик на `ConcurrentHashMap`, потоки vs корутины vs виртуальные потоки? → [concurrency](concurrency.md#15-блиц-многопоточность-на-практике)
