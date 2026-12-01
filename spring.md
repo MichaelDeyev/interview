@@ -323,3 +323,50 @@ SecurityFilterChain api(HttpSecurity http) throws Exception {
 - **Чем Spring отличается от Spring Boot?** Spring — фреймворк (DI, AOP, MVC…), Boot — готовая сборка поверх него: автоконфигурация, стартеры, встроенный сервер, Actuator, запуск `java -jar`.
 - **Как Spring Boot запускает Tomcat?** Встроенный Tomcat — обычная библиотека; автоконфигурация создаёт `TomcatServletWebServerFactory`, и контекст запускает сервер при старте.
 - **Тестирование:** `@SpringBootTest` (весь контекст), срезы `@WebMvcTest` (только веб-слой), `@DataJpaTest` (только JPA), `@MockitoBean` (Spring 6.2+, замена `@MockBean`) — см. [testing.md](testing.md).
+
+## 13. Блиц: ревью Spring-кода
+
+На ревью сначала отвечать **«упадёт ли и правильно ли работает»**, потом — стиль.
+
+<details><summary>1. final-класс с @Service, внутри публичный метод вызывает другой свой метод с @Cacheable (или @Transactional). Запустится ли приложение? Сработает ли кэш?</summary>
+
+```kotlin
+@Service
+class PhotoService(private val repo: PhotoRepository) {     // Kotlin: final по умолчанию
+    fun getIcon(id: String) = getResized(id, 64, 64)          // вызов через this
+
+    @Cacheable("resized")
+    fun getResized(id: String, w: Int, h: Int): ByteArray = …
+}
+```
+
+1. **Не запустится**, если класс `final` (Kotlin без `kotlin-spring`, или `final` в Java). Для `@Cacheable` и `@Transactional` Spring создаёт прокси. Без интерфейса — через **CGLIB**, а это **наследник** класса. От `final`-класса наследника не создать — ошибка при старте контекста.
+2. **Кэш при вызове из `getIcon` не сработает — self-invocation.** Аннотации работают, только когда вызов идёт **через прокси** (снаружи бина). `this.getResized(...)` идёт прямо в объект, мимо прокси. С `@Transactional` то же самое: транзакции не будет.
+
+Как исправить:
+- вынести кэшируемый метод в **другой бин**;
+- или внедрить себя через прокси (`@Lazy private val self: PhotoService`) и вызывать `self.getResized(...)`;
+- или AspectJ-weaving (редко).
+
+Если класс обязан остаться `final` — выделить интерфейс и включить **JDK dynamic proxy** (`spring.aop.proxy-target-class=false`): прокси реализует интерфейс, наследник не нужен. В Kotlin обычно просто подключают `kotlin-spring`.
+</details>
+
+<details><summary>2. Внедрение через конструктор или @Autowired на поле — есть ли разница кроме стиля?</summary>
+
+Есть, и «разницы нет» — плохой ответ:
+- **Неизменяемость:** поля `final` (`private val` в Kotlin), зависимость нельзя подменить после создания.
+- **Явные обязательные зависимости:** объект нельзя создать без них, нет `null` в поле.
+- **Тесты без Spring:** `new PhotoService(mockRepo)` — без рефлексии и контекста.
+- **Циклические зависимости** видны сразу при старте (с Boot 2.6 циклы запрещены по умолчанию), а не прячутся за field injection.
+- **Сигнал о дизайне:** конструктор на 8 параметров сразу показывает, что класс делает слишком много.
+
+Field injection уместен разве что в тестах (`@Autowired` в тестовом классе).
+</details>
+
+<details><summary>3. @Cacheable кэширует картинки. Какие тут проблемы в сервисе с несколькими подами?</summary>
+
+- **Кэш по умолчанию локальный** (`ConcurrentMapCache`, Caffeine): у каждого пода свой, данные дублируются, после редеплоя кэш пустой, инвалидация на одном поде не видна другим. Общий кэш — **Redis** через `spring-boot-starter-data-redis` и `RedisCacheManager`.
+- **Нет TTL и лимита размера** у `ConcurrentMapCache` — картинки съедят heap. Задать TTL и максимальный размер (Caffeine `maximumSize`, `expireAfterWrite`; у Redis — TTL в `RedisCacheConfiguration`).
+- **Ключ:** по умолчанию из всех параметров — `(id, w, h)`. Для ресайза это правильно, но стоит задать явно.
+- **Валидация параметров** (ширина и высота больше нуля) — до кэша и до загрузки фото, иначе в кэш попадут ошибки или мусор.
+</details>

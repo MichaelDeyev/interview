@@ -10,12 +10,12 @@
 
 | Тема | Что внутри |
 |---|---|
-| [Java Core](java-core.md) | `Object`, equals/hashCode, String, обёртки, исключения, интерфейсы, generics, Stream API, Optional, Java 17–25, records |
+| [Java Core](java-core.md) | `Object`, equals/hashCode, String, обёртки, исключения, интерфейсы, generics, Stream API, Optional, Java 17–25, records, блиц по ленивости стримов и `CompletableFuture` |
 | [Коллекции и структуры данных](collections.md) | иерархия, сложность операций, устройство HashMap, TreeMap, WeakHashMap, fail-fast, деревья, блиц по HashMap |
-| [JVM](jvm.md) | области памяти, сборщики мусора (G1, ZGC), GC roots, загрузчики классов, JIT, JVM в контейнере |
+| [JVM](jvm.md) | области памяти, сборщики мусора (G1, ZGC), GC roots, загрузчики классов, JIT, JVM в контейнере, блиц: метрики, частый GC, OOMKilled |
 | [**Многопоточность**](concurrency.md) | JMM и happens-before, volatile, synchronized, локи, CAS, ConcurrentHashMap, пулы, CompletableFuture, виртуальные потоки, задачи, блиц (синхронизаторы, видимость, ConcurrentHashMap, потоки и корутины) |
-| [Kotlin](kotlin.md) | null-безопасность, data/sealed-классы, расширения, scope-функции, корутины и Flow, Kotlin + Spring/JPA, блиц по inline и reified |
-| [Spring и Spring Boot](spring.md) | IoC/DI, бины и жизненный цикл, прокси и AOP, `@Transactional`, автоконфигурация, MVC, WebFlux, Security |
+| [Kotlin](kotlin.md) | null-безопасность, data/sealed-классы, расширения, scope-функции, корутины и Flow, Kotlin + Spring/JPA, блицы: inline и reified, Sequence, extension, open |
+| [Spring и Spring Boot](spring.md) | IoC/DI, бины и жизненный цикл, прокси и AOP, `@Transactional`, автоконфигурация, MVC, WebFlux, Security, блиц по ревью Spring-кода |
 | [JPA, Hibernate, Spring Data](hibernate.md) | состояния сущности, dirty checking, N+1, LazyInitializationException, кэши, batch, блокировки |
 | [**SQL**](sql.md) | порядок выполнения, NULL, JOIN, группировка, оконные функции, 13 задач с решениями, блиц по PostgreSQL (блокировки, партиции, bloat), блиц-задачи на запросы |
 | [**Базы данных (PostgreSQL)**](databases.md) | ACID, аномалии и уровни изоляции, MVCC, индексы, EXPLAIN, блокировки, пагинация, масштабирование |
@@ -24,9 +24,9 @@
 | [Сети и безопасность](web.md) | HTTP, методы и коды, REST, TLS, cookies и сессии, JWT, OAuth2, OWASP |
 | [Паттерны и принципы](patterns.md) | SOLID, GoF, Strategy и Chain of Responsibility на Spring, архитектура, антипаттерны |
 | [Тестирование](testing.md) | пирамида, JUnit 5, Mockito, Spring-тесты, Testcontainers, нагрузочное тестирование |
-| [Сборка и DevOps](devops.md) | Maven/Gradle, Git, Docker, Kubernetes, CI/CD, Istio, блиц по Kubernetes и Istio |
+| [Сборка и DevOps](devops.md) | Maven/Gradle, Git, Docker, Kubernetes, CI/CD, Istio, блицы: Kubernetes и Istio, эксплуатация и CI/CD |
 | [**Алгоритмы**](algorithms.md) | Big O, от лобового решения к оптимальному, таблицы выбора приёма, 16 приёмов с шаблонами на Java, протокол live coding и шпаргалка, секция в Яндексе, план на неделю, 12 задач |
-| [System design](system-design.md) | план ответа, сервис уведомлений, переводы, rate limiter, разбор задачи «перевод по номеру телефона» с таймингом на 25 минут |
+| [System design](system-design.md) | план ответа, сервис уведомлений, переводы, rate limiter, разборы задач «перевод по номеру телефона» и «онлайн-редактор кода» с таймингом на 25 минут |
 | [**AI в backend**](ai.md) | LLM и токены, эмбеддинги и pgvector, RAG, tool calling, агенты и harness, MCP, Spring AI, evals, prompt injection |
 | [Нетехнические вопросы](behavioral.md) | рассказ о себе, STAR, вопросы техлиду, вопросы работодателю |
 | [Вопросы для интервьюера](my-questions/my-interview-questions.md) | набор вопросов для проведения собеседования с кандидатом |
@@ -106,6 +106,12 @@
 - Deadlock при встречных переводах, lost update, запрос без ключа партиционирования, bloat после DELETE? → [sql](sql.md#12-блиц-postgresql-на-собеседовании)
 - Отделы с нулём сотрудников, `NOT IN` с `NULL`, доля клиента в выручке, когда нарастающая сумма впервые превысила порог? → [sql](sql.md#13-блиц-задачи-на-запросы)
 - Спроектировать перевод по номеру телефона: нагрузка, упор в лимит АБС, идемпотентность, таймаут, техокно? → [system-design](system-design.md#блиц-перевод-по-номеру-телефона-внутри-банка-репетиция)
+- Что выведет `map` + `anyMatch` в стриме, почему `supplyAsync(...).join()` внутри `map` выполняется последовательно? → [java-core](java-core.md#16-блиц-stream-api-и-completablefuture)
+- Какие метрики у Java-сервиса, о чём говорит частый GC, что делать при OOMKilled? → [jvm](jvm.md#6-блиц-jvm-в-проде)
+- Как сервисы находят друг друга в Kubernetes, delivery vs deployment, где описаны пробы, Redis не переподключается? → [devops](devops.md#блиц-эксплуатация-и-cicd)
+- `Sequence` vs `List`, что выведет extension для наследника, `open` и final? → [kotlin](kotlin.md#блиц-sequence-extension-и-open)
+- `final`-класс с `@Cacheable` и self-invocation, конструктор vs поле, локальный кэш на нескольких подах? → [spring](spring.md#13-блиц-ревью-spring-кода)
+- Спроектировать совместный онлайн-редактор: OT/CRDT, WebSocket и маршрутизация по комнате? → [system-design](system-design.md#блиц-онлайн-редактор-кода-совместное-редактирование)
 - acks=all при min.insync.replicas=1, повторная доставка платежа, exactly once за минуту? → [kafka](kafka.md#13-блиц-надёжность-и-exactly-once)
 - Пробы при медленном старте, что такое Service и как запрос находит под, зачем Istio? → [devops](devops.md#блиц-kubernetes-и-istio)
 - Дождаться пяти загрузок при старте, лимит 10 вызовов, вечный `while (!stopped)`, счётчик на `ConcurrentHashMap`, потоки vs корутины vs виртуальные потоки? → [concurrency](concurrency.md#15-блиц-многопоточность-на-практике)

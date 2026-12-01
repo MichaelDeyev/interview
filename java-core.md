@@ -253,3 +253,52 @@ public record Money(BigDecimal amount, String currency) {
 - **Как преобразовать массив в `ArrayList`?** `new ArrayList<>(Arrays.asList(arr))` или `new ArrayList<>(List.of(arr))`. Сам `Arrays.asList` возвращает список **фиксированного размера**, связанный с массивом (`add` → `UnsupportedOperationException`, `set` меняет массив).
 - **`List.of()` vs `Arrays.asList()` vs `Collections.unmodifiableList()`?** `List.of` — полностью неизменяемый, не допускает `null`. `Arrays.asList` — фиксированный размер, `set` можно. `unmodifiableList` — неизменяемое **представление** поверх исходного списка: исходный поменяют — изменится и он.
 - **`List.of()` нарушает LSP?** Формально `add()` бросает `UnsupportedOperationException`, хотя интерфейс `List` его объявляет. Это известный компромисс дизайна коллекций Java: «необязательные операции» описаны в документации `Collection`.
+
+---
+
+## 16. Блиц: Stream API и `CompletableFuture`
+
+Вопросы с собеседований (код показывают в общем редакторе и спрашивают «что выведет» или «что не так»). Отвечать по схеме **что это → как работает → подвох**.
+
+<details><summary>1. Что выведет код: Stream.of("d2", "a2", "b1", "b3", "c").map(s -> { println("map: " + s); return s.toUpperCase(); }).anyMatch(s -> { println("anyMatch: " + s); return s.startsWith("A"); })?</summary>
+
+```
+map: d2
+anyMatch: D2
+map: a2
+anyMatch: A2
+```
+
+Результат — `true`, а `b1`, `b3`, `c` **не обрабатываются вообще**.
+
+Почему:
+- Промежуточные операции **ленивые**: пока нет терминальной операции, ничего не выполняется.
+- Стрим обрабатывает элементы **по одному, вертикально**: элемент проходит всю цепочку (`map` → `anyMatch`), потом берётся следующий. Это не «сначала `map` для всех, потом `anyMatch`» — так работала бы цепочка `List`-ов, а не стрим.
+- `anyMatch`, `findFirst`, `limit` — **короткозамыкающие**: останавливаются, как только ответ известен.
+
+Подвох: «состоятельные» операции `sorted`, `distinct` ломают вертикальность — `sorted` должен увидеть все элементы, поэтому до него `map` выполнится для всех.
+</details>
+
+<details><summary>2. list.stream().map(x -> CompletableFuture.supplyAsync(() -> process(x), executor).join()).collect(toList()) — process тяжёлый по CPU. Что не так и как исправить?</summary>
+
+**Задачи выполняются последовательно.** Из-за вертикальной обработки (вопрос 1) для первого элемента вызывается `supplyAsync`, потом сразу `join` — ждём результат, и только потом стрим берёт второй элемент. Executor есть, а параллелизма нет.
+
+Исправление — два прохода: сначала запустить все задачи, потом ждать.
+
+```java
+List<CompletableFuture<String>> futures = list.stream()
+        .map(x -> CompletableFuture.supplyAsync(() -> process(x), executor))
+        .toList();                       // все задачи уже отправлены в executor
+
+List<String> result = futures.stream()
+        .map(CompletableFuture::join)    // теперь ждём
+        .toList();
+// или: CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+```
+
+Ещё:
+- `process` грузит CPU → executor размером с число ядер (`Runtime.getRuntime().availableProcessors()`), не большой пул для I/O и не `commonPool`, который делят все `parallelStream` приложения.
+- `join` бросает непроверяемое `CompletionException`, `get` — проверяемые `ExecutionException` и `InterruptedException`.
+- Ошибку одной задачи лучше обработать (`exceptionally`, `handle`), иначе `join` уронит весь сбор результатов.
+- Подробнее — [concurrency.md](concurrency.md#8-executor-пулы-потоков-future).
+</details>
