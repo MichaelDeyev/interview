@@ -6529,6 +6529,65 @@ order by c.name;
 - `running - amount <= 20000` — «итог до этого заказа ещё не превышал порог». Работает, потому что суммы положительные. Универсальный вариант — взять первую строку среди `running > 20000`: `distinct on (customer_id) ... order by customer_id, created_at, id` или `row_number() = 1`.
 </details>
 
+<details><summary>S-5. Бухгалтерия: обороты по каждому счёту за ноябрь — сумма по дебету и по кредиту; счета без движения тоже, с нулями.</summary>
+
+Своя схема: одна проводка — одна строка, у неё **два** счёта.
+
+```sql
+accounts (id, number, name, kind)                     -- kind: 'A' активный, 'P' пассивный
+postings (id, op_date, debit_id, credit_id, amount)   -- Дт debit_id — Кт credit_id → accounts.id
+```
+
+Главное в задаче: счёт может стоять в проводке **в любой из двух колонок**. Поэтому проводку надо «развернуть» в две строки движения, либо соединять счёт с проводками по условию «дебет или кредит».
+
+**Вариант 1 — развернуть проводку через `UNION ALL`** (самый понятный):
+
+```sql
+with moves as (
+    select debit_id as account_id, amount as debit, 0 as credit
+    from postings
+    where op_date >= date '2026-11-01' and op_date < date '2026-12-01'
+    union all
+    select credit_id, 0, amount
+    from postings
+    where op_date >= date '2026-11-01' and op_date < date '2026-12-01'
+)
+select a.number, a.name,
+       coalesce(sum(m.debit), 0)  as debit_turnover,
+       coalesce(sum(m.credit), 0) as credit_turnover
+from accounts a
+left join moves m on m.account_id = a.id
+group by a.id, a.number, a.name
+order by a.number;
+```
+
+**Вариант 2 — условная агрегация:**
+
+```sql
+select a.number, a.name,
+       coalesce(sum(p.amount) filter (where p.debit_id  = a.id), 0) as debit_turnover,
+       coalesce(sum(p.amount) filter (where p.credit_id = a.id), 0) as credit_turnover
+from accounts a
+left join postings p
+       on (p.debit_id = a.id or p.credit_id = a.id)
+      and p.op_date >= date '2026-11-01' and p.op_date < date '2026-12-01'   -- дата в ON, не в WHERE
+group by a.id, a.number, a.name
+order by a.number;
+```
+
+**Вариант 3 — один проход по проводкам** (`LATERAL` + `VALUES`, только PostgreSQL): `from postings p cross join lateral (values (p.debit_id, p.amount, 0), (p.credit_id, 0, p.amount)) as m(account_id, debit, credit)` — то же, что `UNION ALL`, но таблица читается один раз.
+
+Подвохи:
+- **Два независимых `LEFT JOIN` к одной таблице** (`postings pd on pd.debit_id = a.id` и `postings pc on pc.credit_id = a.id`) дают **декартово произведение** внутри счёта: 3 проводки по дебету × 2 по кредиту = 6 строк, и каждая сумма умножается. На тестовых данных такой запрос показал по дебету 180 000 вместо 60 000. Ошибка тихая: запрос выполняется, цифры правдоподобные.
+- **Фильтр по дате в `WHERE`** при `LEFT JOIN` выкидывает счета без движения (у них дата `NULL`). При двух соединениях и `OR` ещё хуже: строка проходит, если **одна** из дат ноябрьская, и в сумму попадают октябрьские проводки второй стороны.
+- Слева — `accounts`: нужны все счета, а не все проводки.
+- `sum(debit_id)` складывает номера счетов — складывать надо `amount`.
+- Полуоткрытый интервал `>= 1-е число and < 1-е следующего месяца` верен и для `date`, и для `timestamp`; `between … '2026-11-30'` для `timestamp` теряет весь последний день.
+- Индексы: для варианта 1 достаточно индекса (или партиций) по `op_date` — читаем месяц и разворачиваем. Вариант 2 с `OR` в `ON` планировщику сложнее: нужен индекс и на `debit_id`, и на `credit_id` (BitmapOr), на больших объёмах обычно медленнее.
+
+Результаты всех трёх подвохов и вариантов 1–2 проверены на тестовых данных (SQLite).
+</details>
+
 ## Где тренироваться
 
 - [sql-ex.ru](https://sql-ex.ru) — классический русскоязычный задачник.
