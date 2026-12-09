@@ -7,9 +7,12 @@
 новые темы — в конце. Практика по алгоритмам (algorithms.md с раздела «Каталог приёмов»)
 и SQL стоят в самом конце, перед нетехническими вопросами (решение владельца 26.11.2026):
 algorithms.md при сборке делится на две части, сам файл не меняется.
+Темы из COLLAPSED выводятся свёрнутыми: заголовок виден, содержимое — под <details>
+(решение владельца 09.12.2026: свёрнуты обе части алгоритмов).
 Ссылки между файлами переписываются на якоря внутри единого файла.
 Править нужно тематические файлы, а README-full.md пересобирать этим скриптом.
 """
+import html
 import os
 import re
 import unicodedata
@@ -47,6 +50,10 @@ ORDER = [
     "sql.md",
     "behavioral.md",
 ]
+
+# Темы (элементы ORDER), которые в README-full свёрнуты под <details>: заголовок темы остаётся
+# видимым (на него ведёт оглавление), в <summary> — список её разделов.
+COLLAPSED = {(ALGO, "theory"), (ALGO, "practice")}
 
 FENCE = re.compile(r"^\s*```")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
@@ -94,6 +101,25 @@ class Part:
         self.title = title          # свой заголовок H1, если у куска его нет (вторая часть файла)
         self.anchor = None
         self.heading = None         # (текст, якорь) первого заголовка — для оглавления
+        self.collapsed = False      # вывести содержимое под <details>
+
+
+def collapsed_summary(name, lines):
+    """Текст <summary> для свёрнутой темы: её разделы второго уровня через «·».
+
+    Заодно проверяет, что <details> внутри темы сбалансированы — иначе обёртка сломает вёрстку.
+    """
+    sections, depth = [], 0
+    for _, line, in_code in iter_lines_outside_code(lines):
+        if in_code:
+            continue
+        depth += line.count("<details") - line.count("</details>")
+        m = HEADING.match(line)
+        if m and len(m.group(1)) == 2:
+            sections.append(html.escape(m.group(2).replace("`", ""), quote=False))   # markdown в <summary> не работает
+    if depth != 0:
+        raise SystemExit(f"{name}: незакрытый <details> — тему нельзя свернуть")
+    return "Развернуть: " + " · ".join(sections) if sections else "Развернуть раздел"
 
 
 def build_parts(texts):
@@ -116,6 +142,7 @@ def build_parts(texts):
         if part.start < last_end.get(part.name, 0):
             raise SystemExit(f"Части {part.name} в ORDER идут не по порядку файла")
         last_end[part.name] = part.end
+        part.collapsed = item in COLLAPSED
         parts.append(part)
     return parts
 
@@ -182,7 +209,7 @@ def main():
         "# Подготовка к собеседованию: всё в одном файле",
         "",
         "Все темы базы одним документом — в порядке исходного README; практика по алгоритмам "
-        "и SQL — в конце, перед нетехническими вопросами. "
+        "и SQL — в конце, перед нетехническими вопросами; обе темы по алгоритмам свёрнуты — «Развернуть» под заголовком. "
         "Файл собирается скриптом `tools/build_full_readme.py` из тематических файлов "
         "([оглавление по файлам](README.md)); правки вносить в тематические файлы и пересобирать.",
         "",
@@ -196,16 +223,31 @@ def main():
         siblings = part_of_file[part.name]
         idx = siblings.index(part)
         out += ["", "---", ""]
+        lines = texts[part.name][part.start:part.end]
+        details_open = []
+        if part.collapsed:
+            details_open = ["", "<details>", f"<summary>{collapsed_summary(part.name, lines)}</summary>", ""]
+        opened = False
         if part.title:
             first = siblings[0].heading
             out += [f"# {part.title}", "", f"Продолжение темы «[{first[0]}](#{first[1]})».", ""]
-        lines = texts[part.name][part.start:part.end]
+            if part.collapsed:
+                out += details_open
+                opened = True
         for _, line, in_code in iter_lines_outside_code(lines):
             if not in_code and NAV.match(line):
                 continue
             if not in_code:
                 line = LINK.sub(lambda m: relink(part.name, m.group(1), m.group(2)), line)
             out.append(line)
+            # свёрнутая тема: заголовок оставляем снаружи, всё после него — под <details>
+            if part.collapsed and not opened and not in_code and HEADING.match(line):
+                out += details_open
+                opened = True
+        if part.collapsed:
+            while out and not out[-1].strip():
+                out.pop()
+            out += ["", "</details>"]
         if idx + 1 < len(siblings):
             nxt = siblings[idx + 1].heading
             while out and not out[-1].strip():
