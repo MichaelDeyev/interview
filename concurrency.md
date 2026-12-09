@@ -438,6 +438,8 @@ if (!pool.awaitTermination(30, TimeUnit.SECONDS)) {
 
 ### `CompletableFuture` — асинхронные цепочки
 
+`Future` из `ExecutorService` умеет только одно: ждать результат (`get()`, поток блокируется). `CompletableFuture` позволяет **заранее описать, что делать, когда результат появится**: преобразовать его, объединить с другим, обработать ошибку, ограничить по времени. Поток при этом не ждёт.
+
 ```java
 CompletableFuture<User> userF = CompletableFuture.supplyAsync(() -> userClient.get(id), ioPool);
 CompletableFuture<List<Order>> ordersF = CompletableFuture.supplyAsync(() -> orderClient.list(id), ioPool);
@@ -449,19 +451,141 @@ CompletableFuture<Profile> profileF = userF
         .exceptionally(ex -> Profile.empty());         // запасной вариант при ошибке
 ```
 
-| Метод | Аналог | Смысл |
-|---|---|---|
-| `thenApply(f)` | `map` | преобразовать результат |
-| `thenCompose(f)` | `flatMap` | следующий шаг сам возвращает `CompletableFuture` |
-| `thenCombine(other, f)` | `zip` | объединить два независимых результата |
-| `thenAccept` / `thenRun` | — | потребить результат / просто выполнить после |
-| `allOf(...)` / `anyOf(...)` | — | дождаться всех / первого |
-| `exceptionally(f)` | — | обработать ошибку |
-| `handle((res, ex) -> ...)` | — | обработать и успех, и ошибку |
+Методы различаются по трём признакам. Их и надо держать в голове:
+1. **Что принимает функция и что возвращает метод**: результат, ничего или другой future.
+2. **В каком потоке выполнится шаг**: без `Async` или с `Async`, со своим executor или без.
+3. **Что происходит при ошибке**: шаг пропускается или вызывается.
 
-- Методы без `Async` выполняются в потоке, который завершил предыдущий шаг (или в вызывающем, если шаг уже готов). С `Async` — в пуле.
-- **Пул по умолчанию для `*Async` — `ForkJoinPool.commonPool()`** (его же используют parallel streams). Размер ≈ ядра − 1. Блокирующие вызовы (HTTP, БД) в нём «съедят» его для всего приложения — **передавайте свой executor** вторым аргументом.
-- `join()` — как `get()`, но бросает непроверяемое `CompletionException`.
+#### Создание
+
+| Метод | Что делает | Когда брать |
+|---|---|---|
+| `supplyAsync(supplier, executor)` | запускает задачу, которая **возвращает** значение | вызов сервиса, запрос в БД |
+| `runAsync(runnable, executor)` | запускает задачу **без результата** (`CompletableFuture<Void>`) | отправить уведомление, записать в лог |
+| `completedFuture(v)` | сразу готовый future со значением | значение уже есть (например, в кэше), а метод по контракту возвращает future; тесты |
+| `failedFuture(ex)` (Java 9+) | сразу future с ошибкой | валидация не прошла, а метод по контракту возвращает future |
+| `new CompletableFuture<>()` + `complete(v)` / `completeExceptionally(ex)` | пустой future, который завершает **твой код** | мост от колбэков: ответ из Kafka или Artemis, другой API с колбэками |
+
+Без второго аргумента `*Async` выполняется в **`ForkJoinPool.commonPool()`**. Это общий пул на всё приложение, его же используют `parallelStream`. Размер — число ядер минус 1, то есть на сервере с 2 ядрами в нём **1 поток**. Блокирующий HTTP или JDBC в этом пуле остановит всё асинхронное в приложении. **Для ввода-вывода всегда передавай свой executor.**
+
+#### Цепочки: что делать с результатом
+
+| Метод | Функция получает → возвращает | Аналог | Пример |
+|---|---|---|---|
+| `thenApply(f)` | `T → U` | `map` | `rateF.thenApply(r -> amount.multiply(r))` |
+| `thenAccept(c)` | `T → void` | `forEach` | `f.thenAccept(log::info)` |
+| `thenRun(r)` | ничего → `void` | — | `f.thenRun(() -> metrics.inc())` |
+| `thenCompose(f)` | `T → CompletableFuture<U>` | `flatMap` | `userF.thenCompose(u -> accountClient.getAsync(u.id()))` — **следующий вызов зависит от предыдущего** |
+| `thenCombine(other, f)` | `(T, U) → V` | `zip` | два **независимых** вызова, нужно объединить результаты |
+| `thenAcceptBoth` / `runAfterBoth` | `(T, U) → void` / ничего | — | как `thenCombine`, но без результата |
+| `applyToEither(other, f)` / `acceptEither` | результат того, кто завершился **первым** | — | два одинаковых источника (основной и резервный): взять ответ быстрого |
+
+**`thenApply` или `thenCompose`** — главная путаница. Если функция сама возвращает `CompletableFuture`, то `thenApply` даст `CompletableFuture<CompletableFuture<U>>`: вложенный future, которого никто не ждёт. Правило: **если функция возвращает future, бери `thenCompose`**.
+
+#### Много future сразу
+
+| Метод | Что делает | Подвох |
+|---|---|---|
+| `allOf(f1, f2, f3)` | завершается, когда завершатся **все** | Возвращает `CompletableFuture<Void>`: результаты забирать из каждого через `f1.join()` (после `allOf` он уже не блокирует). Если один упал, `allOf` всё равно ждёт остальных и только потом завершается с ошибкой. **Это не fail-fast** |
+| `anyOf(f1, f2, f3)` | завершается, когда завершится **первый**, успешно или с ошибкой | Возвращает `CompletableFuture<Object>`, тип нужно приводить. Если первым завершился future с ошибкой, `anyOf` тоже завершится с ошибкой |
+
+Собрать список результатов:
+
+```java
+List<CompletableFuture<Rate>> futures = currencies.stream()
+        .map(c -> CompletableFuture.supplyAsync(() -> load(c), ioPool))
+        .toList();                                         // сначала ЗАПУСТИТЬ все
+
+CompletableFuture<List<Rate>> all = CompletableFuture
+        .allOf(futures.toArray(CompletableFuture[]::new))
+        .thenApply(v -> futures.stream().map(CompletableFuture::join).toList());   // потом собрать
+```
+
+Если поставить `join` в тот же `map`, что и `supplyAsync`, задачи выполнятся **последовательно**. Подробно — [java-core.md §16, вопрос 2](java-core.md).
+
+#### Ошибки
+
+| Метод | Когда вызывается | Может заменить результат? | Когда брать |
+|---|---|---|---|
+| `exceptionally(ex -> v)` | только при ошибке | да, возвращает запасное значение | значение по умолчанию, пустой ответ |
+| `handle((res, ex) -> v)` | всегда; один из двух аргументов — `null` | да | превратить и успех, и ошибку в один тип (`Result.ok` / `Result.fail`) |
+| `whenComplete((res, ex) -> {...})` | всегда | **нет**: результат или ошибка идут дальше без изменений | логирование, метрики, закрыть ресурс |
+| `exceptionallyCompose(ex -> future)` (Java 12+) | только при ошибке | да, другим future | при ошибке сходить в резервный сервис |
+
+Как ошибка идёт по цепочке:
+- Если шаг упал, все следующие `thenApply`/`thenAccept`/`thenCompose` **пропускаются**. Ошибка доходит до первого `exceptionally`/`handle`/`whenComplete`. Это как `catch` в обычном коде: он ловит только то, что **выше** него.
+- В обработчик обычно приходит **`CompletionException`**, а настоящая причина лежит в `ex.getCause()`. Частая ошибка — проверять `ex instanceof TimeoutException`, не развернув исключение.
+- `join()` бросает непроверяемое `CompletionException`. `get()` бросает проверяемые `ExecutionException` и `InterruptedException`. Отменённый future бросит `CancellationException`.
+- **Ошибка, которую никто не обработал и не забрал через `join`, пропадает молча**: нет ни лога, ни исключения.
+
+**Порядок вызовов имеет значение:**
+
+```java
+f.orTimeout(2, SECONDS).exceptionally(ex -> def);    // таймаут поймается: exceptionally стоит ниже
+f.exceptionally(ex -> def).orTimeout(2, SECONDS);    // таймаут НЕ поймается: он ниже exceptionally
+```
+
+#### Таймауты (Java 9+)
+
+| Метод | Что происходит, когда время вышло |
+|---|---|
+| `orTimeout(t, unit)` | future завершается **с ошибкой** `TimeoutException` |
+| `completeOnTimeout(v, t, unit)` | future завершается **значением `v`**: таймаут и значение по умолчанию одним вызовом |
+| `get(t, unit)` | вызывающий поток ждёт не дольше `t`, потом получает `TimeoutException`; **сам future не меняется** |
+
+Главный подвох: **таймаут не останавливает задачу.** Future завершён, цепочка пошла дальше, а поток в `ioPool` продолжает ждать ответа по HTTP. `cancel(true)` поток тоже **не прерывает**: в `CompletableFuture` параметр `mayInterruptIfRunning` ни на что не влияет. Поэтому таймаут нужен **и на самом клиенте** (read timeout у HTTP-клиента, `statement_timeout` в PostgreSQL). Иначе зависшие вызовы постепенно займут весь пул.
+
+Ещё одна деталь: таймауты отсчитывает один общий поток-планировщик JDK. Шаги без `Async` после таймаута выполняются в этом потоке. Тяжёлую работу после `orTimeout` делай через `thenApplyAsync(f, executor)`.
+
+Повтор с паузой без `Thread.sleep`: `CompletableFuture.delayedExecutor(1, SECONDS, ioPool)` (Java 9+) возвращает executor, который запускает задачу с задержкой.
+
+#### В каком потоке выполнится шаг
+
+| Вариант | Поток |
+|---|---|
+| `thenApply(f)`, без `Async` | поток, который **завершил предыдущий шаг**. Если future **уже готов** в момент вызова `thenApply`, то **вызывающий поток** (например, поток HTTP-запроса Tomcat) |
+| `thenApplyAsync(f)` | `ForkJoinPool.commonPool()` |
+| `thenApplyAsync(f, executor)` | указанный executor |
+
+Без `Async` дёшево: потоки не переключаются. Подходит для коротких преобразований. Тяжёлое или блокирующее делай через `Async` со своим executor. Иначе тяжёлый шаг выполнится в чужом потоке: в потоке HTTP-клиента, в планировщике таймаутов или в потоке запроса.
+
+**Контекст не переезжает в другой поток.** `ThreadLocal`, MDC (traceId в логах), `SecurityContextHolder`, транзакция Spring (`@Transactional`) привязаны к потоку. Внутри `supplyAsync` их нет: логи пишутся без traceId, `SecurityContext` пустой, запрос в БД идёт **вне** транзакции. Решение — передавать значения явно или обернуть executor (`TaskDecorator` в Spring, Micrometer Context Propagation).
+
+#### Какой выбрать
+
+| Задача | Как |
+|---|---|
+| Вызвать сервис асинхронно | `supplyAsync(() -> client.call(), ioPool)` со своим пулом |
+| Преобразовать результат | `thenApply` |
+| Следующий вызов зависит от результата предыдущего | `thenCompose` |
+| Два независимых вызова, нужны оба результата | `thenCombine` |
+| N независимых вызовов, нужны все | `allOf` + `join` каждого |
+| Нужен самый быстрый из одинаковых источников | `anyOf` / `applyToEither` |
+| При ошибке — значение по умолчанию | `exceptionally` (или `handle`, если надо обработать и успех) |
+| Залогировать, не меняя результат | `whenComplete` |
+| Не ждать дольше N секунд и вернуть значение по умолчанию | `completeOnTimeout(def, N, SECONDS)` |
+| Не ждать дольше N секунд и считать это ошибкой | `orTimeout(N, SECONDS)`, ниже `exceptionally` или `handle` |
+| Мост от колбэка (ответ из очереди) | `new CompletableFuture<>()`, в колбэке `complete` |
+| Асинхронный метод в Spring | `@Async` и возвращать `CompletableFuture<T>`; свой пул через `ThreadPoolTaskExecutor` |
+
+#### Типичные ошибки
+
+1. **Блокирующий ввод-вывод в `commonPool`**: `supplyAsync` без executor. Симптом: под нагрузкой встаёт всё асинхронное в приложении, включая `parallelStream`.
+2. **`join()` сразу после `supplyAsync`** в цикле или стриме: параллелизма нет.
+3. **`join()` или `get()` внутри задачи того же пула**: пул ждёт сам себя (thread starvation deadlock, [§13](#13-задачи-и-вопросы-ловушки)).
+4. **`thenApply` вместо `thenCompose`**: получается вложенный `CompletableFuture<CompletableFuture<T>>`.
+5. **Таймаут на future без таймаута на клиенте**: future завершился, а потоки пула висят на зависших вызовах.
+6. **`exceptionally` выше `orTimeout`**: таймаут не обработан.
+7. **Проверка `ex instanceof MyException` без `getCause()`**: приходит `CompletionException`.
+8. **Ошибку никто не забрал**: она пропала без следа. Каждая цепочка должна заканчиваться `join`, `exceptionally`/`handle` или хотя бы `whenComplete` с логом.
+9. **Потерян контекст**: MDC, `SecurityContext` и транзакция не переезжают в поток пула.
+10. **`allOf` считают fail-fast**: он ждёт всех, даже если один уже упал. Если нужно «упал один — отменить остальные», это делается вручную (`exceptionally` у каждого future завершает общий future через `completeExceptionally`) или через `StructuredTaskScope` (Java 21+, preview).
+
+#### Альтернативы
+
+- **Виртуальные потоки (Java 21+)**: можно писать обычный блокирующий код (`client.call()`) в `Executors.newVirtualThreadPerTaskExecutor()` без цепочек. `CompletableFuture` остаётся для комбинирования: `allOf`, таймауты, «первый из двух». См. [§10](#10-виртуальные-потоки-java-21).
+- **Kotlin**: корутины. `coroutineScope { val a = async { … }; val b = async { … }; a.await() + b.await() }`, `withTimeout`. Ошибка в одном `async` отменяет остальные (структурная конкурентность).
+- **Reactor (`Mono`/`Flux`)** в WebFlux: то же самое, плюс потоки данных, backpressure и `retryWhen`.
 
 ### `ForkJoinPool`
 
