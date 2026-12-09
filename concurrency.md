@@ -558,6 +558,154 @@ void transfer(Account from, Account to, BigDecimal amount) {
 }
 ```
 
+Почему это работает: deadlock нужен **цикл** ожидания (T1 ждёт T2, T2 ждёт T1). Если все берут блокировки по возрастанию id, поток, ожидающий блокировку с меньшим id, **ничего не держит**, — цикл не замкнётся. Направление перевода (`from`/`to`) определяет движение денег, но не порядок блокировок. Как с ключами от двух сейфов: договорились «все сначала берут ключ с меньшим номером» — и никто не стоит с одним ключом в руке, ожидая второй.
+
+Второй способ — `tryLock` с таймаутом: не получил вторую блокировку — **отпусти первую**, подожди случайное время и попробуй снова. Случайная пауза — против livelock (оба одновременно уступают и одновременно повторяют).
+
+```java
+while (true) {
+    if (from.lock.tryLock(50, MILLISECONDS)) {
+        try {
+            if (to.lock.tryLock(50, MILLISECONDS)) {
+                try { /* перевод */ return; }
+                finally { to.lock.unlock(); }
+            }
+        } finally { from.lock.unlock(); }
+    }
+    Thread.sleep(ThreadLocalRandom.current().nextInt(10));
+}
+```
+
+`new ReentrantLock(true)` (справедливая блокировка) от deadlock **не спасает**: она упорядочивает очередь потоков к **одной** блокировке (против голодания), а deadlock — про порядок захвата **нескольких**.
+
+### Каталог типовых ошибок: симптом → причина → исправление
+
+Шпаргалка для ревью и live coding. Порядок разбора на собеседовании: **что сломается (конкретный сценарий двух потоков) → почему (механизм) → как исправить (и чем каждое исправление плохо)**.
+
+**1. Read-modify-write: `count++`, `balance = balance + x`**
+```java
+private long count;
+void inc() { count++; }   // чтение → +1 → запись: три шага
+```
+- Что сломается: два потока прочитали 5, оба записали 6 — одно увеличение потеряно (lost update). Ошибки нет, просто цифры меньше.
+- Исправление: `AtomicLong.incrementAndGet()` (CAS); `LongAdder` — при очень частых записях из многих потоков; в карте — `map.merge(k, 1L, Long::sum)`; `synchronized`, если меняется сразу несколько полей. `volatile` **не** помогает — он про видимость, а не атомарность.
+
+**2. Check-then-act: «проверил — сделал»**
+```java
+if (!map.containsKey(k)) map.put(k, load(k));          // ленивая загрузка
+if (instance == null) instance = new Service();         // ленивый синглтон
+if (balance >= amount) balance -= amount;               // проверка остатка
+```
+- Что сломается: между проверкой и действием другой поток успел сделать то же — двойная загрузка, два синглтона, уход в минус.
+- Исправление: атомарная операция целиком — `computeIfAbsent`, `putIfAbsent`, `replace(k, old, new)`; проверка и изменение под **одной** блокировкой; синглтон — holder-класс или `enum`.
+
+**3. Видимость: флаг без `volatile`**
+```java
+private boolean stopped;
+void run() { while (!stopped) { work(); } }   // может не остановиться никогда
+```
+- Почему: без happens-before JIT вправе прочитать поле один раз и вынести чтение из цикла; запись из другого потока не обязана стать видимой.
+- Исправление: `volatile boolean` или `AtomicBoolean`; для остановки задач — `interrupt()` и проверка `Thread.currentThread().isInterrupted()`.
+
+**4. Небезопасная публикация: объект виден до конца конструктора**
+```java
+private Config config;                     // без volatile
+if (config == null) {
+    synchronized (this) {
+        if (config == null) config = new Config();   // double-checked locking
+    }
+}
+```
+- Что сломается: другой поток видит ссылку на `Config`, но с непроинициализированными полями (запись ссылки переупорядочена с записями полей).
+- Исправление: поле `volatile`; или неизменяемый объект с `final`-полями; или holder-класс (`static class Holder { static final Config INSTANCE = new Config(); }`).
+
+**5. Deadlock: несколько блокировок в разном порядке**
+- Симптом: потоки висят, CPU не загружен; в thread dump состояние `BLOCKED` и строка `Found one Java-level deadlock`.
+- Исправление: глобальный порядок захвата (по id); `tryLock` с таймаутом и откатом; одна блокировка вместо двух, если можно; не брать вторую блокировку, держа первую.
+- То же в БД: встречные `UPDATE` двух строк — PostgreSQL сам находит цикл и откатывает одну транзакцию (`40P01`); лечится тем же порядком — `UPDATE`/`FOR UPDATE` по возрастанию id ([databases.md](databases.md#7-блокировки)).
+
+**6. Чужой или медленный код под блокировкой**
+```java
+synchronized (this) { listener.onChange(event); }            // колбэк неизвестно что сделает
+rates.computeIfAbsent(c, k -> httpClient.loadRate(k));       // HTTP 500 мс под блокировкой корзины
+```
+- Что сломается: все, кому нужна та же блокировка, ждут сеть; колбэк может взять другую блокировку — и вот deadlock.
+- Исправление: под блокировкой — только работа с памятью; ввод-вывод и колбэки — до или после. Для долгих загрузок — кэшировать `CompletableFuture` или Caffeine (см. [§7](#методы-concurrenthashmap-какой-что-делает-и-когда-брать)).
+
+**7. Синхронизация не на том объекте**
+```java
+synchronized (new Object()) { … }      // у каждого вызова свой монитор — защиты нет
+synchronized (this.list) { … }         // а потом this.list = new ArrayList<>() — монитор сменился
+synchronized ("LOCK") { … }            // строковый литерал общий на всю JVM — блокируемся с чужим кодом
+synchronized (count) { count++; }      // Integer: после ++ это другой объект
+```
+- Правило: блокировка — `private final Object lock = new Object()` (или `final`-поле `ReentrantLock`); все обращения к общему состоянию — под **одним и тем же** монитором, включая чтение.
+
+**8. Составная операция над «потокобезопасной» коллекцией**
+```java
+List<String> list = Collections.synchronizedList(new ArrayList<>());
+for (String s : list) { … }                           // итерация не защищена → ConcurrentModificationException
+if (!list.isEmpty()) list.remove(0);                  // между isEmpty и remove другой поток всё забрал
+```
+- Каждый метод по отдельности синхронизирован, а последовательность — нет.
+- Исправление: `synchronized (list) { … }` вокруг итерации и составной операции; или подходящая структура — `ConcurrentLinkedQueue.poll()`, `BlockingQueue.take()`, `CopyOnWriteArrayList` для редко меняющихся списков.
+
+**9. Непотокобезопасный объект, общий для потоков**
+- `HashMap`, `ArrayList`, `StringBuilder`, `SimpleDateFormat`, `java.util.Random` (корректен, но медленный при конкуренции) в поле синглтон-бина Spring.
+- Что сломается: потерянные записи, `ConcurrentModificationException`, мусор в датах, в `HashMap` на Java 7 — вечный цикл при расширении.
+- Исправление: `ConcurrentHashMap`; неизменяемые `DateTimeFormatter`; `ThreadLocalRandom`; а лучше — не хранить изменяемое состояние в синглтон-бине (Spring-бины по умолчанию одни на всё приложение).
+
+**10. Забытый `unlock` / `release`**
+```java
+lock.lock();
+doWork();          // исключение → unlock не выполнится, блокировка навсегда
+lock.unlock();
+```
+- Исправление: `lock.lock(); try { … } finally { lock.unlock(); }` — `lock()` **до** `try`. То же для `Semaphore.release()` и `CountDownLatch.countDown()` (в `finally`, иначе ждущий поток зависнет).
+
+**11. Проглоченный `InterruptedException`**
+```java
+try { Thread.sleep(1000); } catch (InterruptedException e) { /* ничего */ }
+```
+- Что сломается: просьба остановиться потеряна — пул не может корректно завершиться, `shutdownNow()` не работает.
+- Исправление: пробросить дальше или восстановить флаг — `Thread.currentThread().interrupt();` и выйти.
+
+**12. Пулы потоков без ограничений**
+- `Executors.newFixedThreadPool(n)` — безразмерная очередь: под нагрузкой копятся миллионы задач → `OutOfMemoryError`. `newCachedThreadPool()` — безразмерное число потоков: тысячи потоков, память и переключения.
+- Исправление: `new ThreadPoolExecutor(core, max, keepAlive, unit, new ArrayBlockingQueue<>(1000), policy)` с ограниченной очередью и осознанной политикой отказа (`CallerRunsPolicy` — притормозить источник); имена потоков через `ThreadFactory`; метрики очереди.
+
+**13. Потерянное исключение в задаче**
+- `executor.submit(task)` — исключение сохраняется в `Future`; если `get()` никто не вызвал, ошибка не видна нигде. `CompletableFuture` без `exceptionally`/`handle` — то же.
+- Исправление: обрабатывать результат (`get()`, `whenComplete`, `exceptionally`); для «запустил и забыл» — `execute()` (исключение уйдёт в `UncaughtExceptionHandler`) и логирование внутри задачи.
+
+**14. Блокирующее ожидание не там**
+```java
+list.stream().map(x -> supplyAsync(() -> call(x), pool).join()).toList();   // join внутри map — всё последовательно
+CompletableFuture.supplyAsync(() -> jdbcQuery());                          // блокирующий I/O в общем ForkJoinPool.commonPool()
+```
+- Исправление: сначала создать все futures, потом ждать (`allOf` или второй проход); для ввода-вывода — свой executor, не `commonPool` (он размером с число ядер и общий для всего приложения, включая `parallelStream`).
+
+**15. Побочные эффекты в `parallelStream`**
+```java
+List<Integer> result = new ArrayList<>();
+list.parallelStream().map(this::calc).forEach(result::add);   // ArrayList из многих потоков
+```
+- Исправление: `collect(toList())` — коллектор сам безопасно собирает результат; параллельные стримы — только для CPU-задач на больших данных, без ввода-вывода.
+
+**16. `ThreadLocal` в пуле потоков**
+- Поток из пула переиспользуется: значение, положенное для запроса пользователя A, достанется запросу пользователя B (утечка данных), а большие объекты не освобождаются (утечка памяти).
+- Исправление: `try { tl.set(…); … } finally { tl.remove(); }`. С виртуальными потоками — миллион копий; в Java 25 вместо этого — `ScopedValue`.
+
+**17. Виртуальные потоки и pinning**
+- До Java 24 блокирующий ввод-вывод внутри `synchronized` «пришпиливал» виртуальный поток к потоку-носителю — масштабирование пропадало, при малом числе носителей возможно зависание.
+- Исправление: `ReentrantLock` вместо `synchronized` вокруг ввода-вывода (в Java 24+ проблема с `synchronized` устранена). Пул соединений с БД всё равно остаётся узким местом — виртуальные потоки его не расширяют.
+
+**Как искать такие ошибки:**
+- Thread dump (`jcmd <pid> Thread.print`, `jstack`): `BLOCKED` — ждут монитор, `WAITING` на `ReentrantLock` или `getConnection` — ждут блокировку или пул; несколько дампов с интервалом в секунды — кто стоит на месте.
+- JFR: события `jdk.JavaMonitorEnter` (кто и сколько ждал монитор), профилировщик блокировок в async-profiler.
+- Тесты: нагрузить метод из многих потоков (`ExecutorService` + `CountDownLatch` для одновременного старта) и проверить инвариант (сумма балансов не изменилась); для модели памяти — jcstress.
+- Ревью: «к какому общему изменяемому состоянию обращаются из нескольких потоков и под какой блокировкой — каждое чтение и каждая запись?»
+
 ---
 
 ## 12. Неизменяемые объекты и безопасная публикация
