@@ -1602,6 +1602,63 @@ return rate;
 «`computeIfAbsent` медленнее `putIfAbsent`» — не ответ: дело не в скорости метода, а в том, что **под блокировкой выполняется медленный ввод-вывод**.
 </details>
 
+<details><summary>6. Карточка из трёх блокирующих сервисов (счёт 300 мс, курс 200 мс, лимиты иногда 5 с). Ответить не позже 2 с; если сервис упал или не уложился — значение по умолчанию. Код, какой пул, что будет с потоком зависшего вызова под нагрузкой?</summary>
+
+```java
+// Один пул на всё приложение (бин), а не новый на каждый запрос
+private final ExecutorService ioPool = ...;   // размер — см. ниже
+
+public Card card(long id, String currency, long clientId) {
+    CompletableFuture<Account> accountF = CompletableFuture
+            .supplyAsync(() -> accountClient.get(id), ioPool)
+            .exceptionally(ex -> Account.unknown())                         // упал
+            .completeOnTimeout(Account.unknown(), 2, TimeUnit.SECONDS);     // не уложился
+
+    CompletableFuture<Rate> rateF = CompletableFuture
+            .supplyAsync(() -> rateClient.get(currency), ioPool)
+            .exceptionally(ex -> Rate.NONE)
+            .completeOnTimeout(Rate.NONE, 2, TimeUnit.SECONDS);
+
+    CompletableFuture<Limits> limitsF = CompletableFuture
+            .supplyAsync(() -> limitClient.get(clientId), ioPool)
+            .exceptionally(ex -> Limits.EMPTY)
+            .completeOnTimeout(Limits.EMPTY, 2, TimeUnit.SECONDS);
+
+    return CompletableFuture.allOf(accountF, rateF, limitsF)
+            .thenApply(v -> new Card(accountF.join(), rateF.join(), limitsF.join()))   // v — Void; результаты берём из каждого future
+            .join();   // не бросит: у каждого future есть значение по умолчанию
+}
+```
+
+- Все три вызова стартуют сразу, у каждого свой таймаут 2 с, поэтому весь ответ — не дольше 2 с.
+- `completeOnTimeout` завершает future **значением**, а не ошибкой, поэтому порядок с `exceptionally` здесь не важен. С `orTimeout` `exceptionally` должен стоять **ниже**.
+- `allOf(...).thenApply(CompletableFuture::join)` не скомпилируется: в `thenApply` после `allOf` приходит `Void`, а не результаты.
+- Логировать ошибку в `exceptionally` (`log.warn(...)`) и считать метрику — иначе деградация сервиса невидима.
+
+**Пул.** Не `commonPool` (без executor): там ядра − 1 потоков на всё приложение, блокирующий HTTP остановит всё асинхронное, включая `parallelStream`.
+- **Новый пул на каждый запрос** — плохо: создание потоков на каждый вызов, а без `shutdown()` потоки не умирают (они не daemon) — утечка, в итоге `OutOfMemoryError: unable to create native thread`.
+- **Общий пул на 3 потока** — плохо: на всё приложение одновременно выполняются только 3 вызова.
+- Правильно — **один пул-бин** с размером по закону Литтла: потоков ≈ запросов в секунду × время вызова. 100 rps × 0,5 с = 50 потоков. Очередь — **ограниченная**, с политикой отказа. На Java 21+ — `Executors.newVirtualThreadPerTaskExecutor()`.
+
+**Что с потоком зависшего `limitClient`.** Future завершился через 2 с, пользователь получил ответ, а поток пула **продолжает висеть ещё 3 с** на HTTP-вызове. `completeOnTimeout` и `cancel(true)` поток не прерывают.
+
+Под нагрузкой (100 rps, лимиты отвечают 5 с):
+- В пуле одновременно висит 100 × 5 = **500 потоков** только на лимитах. Пул меньше — все потоки заняты лимитами.
+- Задачи **здоровых** сервисов (счёт, курс) встают в очередь за зависшими, не успевают за 2 с — пользователи получают `Account.unknown()` и `Rate.NONE`, хотя эти сервисы работают. **Один медленный сервис ломает все.**
+- Очередь `newFixedThreadPool` неограниченная — растёт, память кончается, `OutOfMemoryError`.
+- Мы продолжаем бомбить и без того тормозящий сервис лимитов — помогаем ему упасть окончательно.
+
+Как защититься:
+1. **Таймаут на самом клиенте** (read timeout HTTP-клиента ≈ 1,5–2 с) — главное: поток освободится вместе с future.
+2. **Bulkhead** — отдельный пул (или семафор) на каждый внешний сервис: тормозящие лимиты займут только свой пул, счёт и курс не пострадают.
+3. **Circuit breaker** (Resilience4j): после N ошибок или таймаутов подряд перестать звать сервис на время и сразу отдавать `Limits.EMPTY`.
+4. Ограниченная очередь и отказ при переполнении, метрики пула (`executor_active`, `executor_queued`).
+
+Ответ «приложение начнёт зависать, клиенты получат таймауты» — верное направление, но нужен механизм: **занятые потоки → очередь → здоровые вызовы тоже уходят в значения по умолчанию → память**.
+
+Блиц Райффайзена 09.12.
+</details>
+
 ---
 
 # JVM: память, сборка мусора, загрузка классов
