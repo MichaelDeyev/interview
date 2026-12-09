@@ -149,3 +149,19 @@ list.removeIf(String::isEmpty);        // правильно
 
 Подвох: `HashMap` не потокобезопасна, при параллельных `put` записи теряются, а в Java 7 при расширении мог образоваться цикл. Для потоков — `ConcurrentHashMap` ([concurrency.md](concurrency.md#7-потокобезопасные-коллекции)).
 </details>
+
+<details><summary>2. new BigDecimal("1.0") и new BigDecimal("1.00") положили в HashSet и в TreeSet — какой размер у каждого? Как сравнивать суммы денег?</summary>
+
+**`HashSet` — 2, `TreeSet` — 1.**
+
+- `HashSet` опирается на `hashCode` и `equals`. У `BigDecimal` они переопределены и учитывают **значение и scale** (число знаков после запятой): `1.0` — это 10 × 10⁻¹, scale 1; `1.00` — 100 × 10⁻², scale 2. Для `equals` это разные числа, хэши тоже разные. Дело **не** в том, что объекты созданы через `new`: два `new BigDecimal("1.0")` будут равны, и в сете останется один.
+- `TreeSet` без компаратора сравнивает через `compareTo`, а он scale **не учитывает**: `1.0.compareTo(1.00) == 0`. Для дерева это один и тот же элемент, второй `add` вернёт `false`. Замены нет: в сете остаётся **первый** добавленный, `1.0`.
+- Отсюда правило из Javadoc: «естественный порядок `BigDecimal` не согласован с `equals`» — у `TreeSet`/`TreeMap` и `HashSet`/`HashMap` на одних и тех же данных разный результат.
+
+**Как сравнивать деньги:**
+- Только `a.compareTo(b) == 0` (или `signum()` для проверки на ноль), не `equals`.
+- Приводить scale на границе системы: `amount.setScale(2, RoundingMode.HALF_EVEN)` — тогда и `equals`, и хэши совпадут; в БД — `numeric(18, 2)`, фиксированный scale.
+- Ключ хэш-коллекции из суммы — нормализовать: `stripTrailingZeros()` или `setScale`.
+- Никогда не `double`/`float`: `0.1 + 0.2 != 0.3`. Создавать из строки (`new BigDecimal("0.1")`) или `BigDecimal.valueOf(0.1)`, но не `new BigDecimal(0.1)` — он даст `0.1000000000000000055511151231257827…`.
+- Деление — всегда с `RoundingMode` (`divide(b, 2, RoundingMode.HALF_EVEN)`), иначе на `1/3` будет `ArithmeticException`.
+</details>
