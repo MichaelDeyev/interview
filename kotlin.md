@@ -237,3 +237,19 @@ val user = parse<User>(json)
 - **Можно:** `open` разрешает наследование, но не делает класс абстрактным. Пустой класс получает конструктор по умолчанию. Запретить создание — `abstract class`.
 - **Без `open` нельзя наследоваться:** в Kotlin классы и методы **`final` по умолчанию**. Отсюда плагин `kotlin-spring` (all-open): Spring создаёт прокси-наследников через CGLIB для `@Transactional`, `@Configuration`, `@Cacheable`, и без `open` прокси не создать ([раздел про Spring](#kotlin-и-spring--jpa--подводные-камни)).
 </details>
+
+<details><summary>4. Как посчитать сумму PAID по покупателям при дублях? Что вернёт distinctBy { it.id }.groupBy { it.id }?</summary>
+
+У покупателя 100 заказы 1 на 500 и 2 на 300. Заказ 2 повторён с теми же данными. После удаления дублей группировка по id заказа создаст две группы по одной записи. Для суммы 800 нужна одна группа по customerId. Фильтр `amount.compareTo(BigDecimal.ZERO) == 0` оставит только нулевые суммы. Достаточно проверить статус PAID до группировки, даже если у оплаченного заказа сумма ноль.
+
+```kotlin
+fun calculateTotalSpent(orders: List<Order>): Map<Long, BigDecimal> =
+    orders.asSequence()
+        .filter { it.status == OrderStatus.PAID }
+        .distinctBy { it.id }
+        .groupingBy { it.customerId }
+        .fold(BigDecimal.ZERO) { sum, order -> sum + order.amount }
+```
+
+Для хеш-коллекций ожидаемое время O(n). Память O(u + c) на ключи u уникальных оплаченных заказов и суммы c покупателей. Обычный groupBy строит списки заказов, повторный asSequence их создание уже не отменяет.
+</details>
