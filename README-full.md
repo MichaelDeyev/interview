@@ -7223,6 +7223,26 @@ order by a.number;
 Результаты всех трёх подвохов и вариантов 1–2 проверены на тестовых данных (SQLite).
 </details>
 
+<details><summary>S-6. Вывести всех покупателей, количество и сумму только оплаченных заказов за ноябрь 2026 года. Как сохранить покупателя, у которого есть только отменённый заказ?</summary>
+
+Покупатели определяют строки отчёта. Условия на заказы определяют, что попадёт в агрегаты.
+
+```sql
+SELECT c.id AS customer_id, c.name,
+       COUNT(o.id) AS orders_count,
+       COALESCE(SUM(o.amount), 0) AS total_amount
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+                  AND o.status = 'PAID'
+                  AND o.created_at >= DATE '2026-11-01'
+                  AND o.created_at <  DATE '2026-12-01'
+GROUP BY c.id, c.name
+ORDER BY total_amount DESC;
+```
+
+Если фильтровать в WHERE после соединения по клиенту, единственная строка с CANCELLED исчезнет. Даже OR o.id IS NULL не спасёт её, поскольку совпадение по клиенту уже было. При фильтре в ON совпадений нет и LEFT JOIN сохраняет покупателя с NULL справа. COUNT(o.id) даст 0, COUNT(*) даст 1, SUM даст NULL до COALESCE. Уточняй c.id, поскольку id есть в обеих таблицах. Проверь отсутствие заказов, только отменённые, ровно полночь 1 ноября и 1 декабря.
+</details>
+
 ## Где тренироваться
 
 - [sql-ex.ru](https://sql-ex.ru) — классический русскоязычный задачник.
