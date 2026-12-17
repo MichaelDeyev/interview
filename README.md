@@ -23,6 +23,7 @@
 | [Микросервисы](microservices.md) | CAP, синхронное и асинхронное общение, Resilience4j, outbox, saga, идемпотентность, кэш, наблюдаемость |
 | [Сети и безопасность](web.md) | HTTP, методы и коды, REST, TLS, cookies и сессии, JWT, OAuth2, OWASP |
 | [Паттерны и принципы](patterns.md) | SOLID, GoF, Strategy и Chain of Responsibility на Spring, архитектура, антипаттерны |
+| [Code Review](code-review.md) | Чеклист из восьми проверок, разбор конкурентного списания товара и проверка исправления |
 | [Тестирование](testing.md) | пирамида, JUnit 5, Mockito, Spring-тесты, Testcontainers, нагрузочное тестирование |
 | [Сборка и DevOps](devops.md) | Maven/Gradle, Git, Docker, Kubernetes, CI/CD, Istio, блицы: Kubernetes и Istio, эксплуатация и CI/CD |
 | [**Алгоритмы**](algorithms.md) | Big O, от лобового решения к оптимальному, таблицы выбора приёма, 16 приёмов с шаблонами на Java, протокол live coding и шпаргалка, секция в Яндексе, план на неделю, 12 задач |

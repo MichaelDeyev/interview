@@ -42,6 +42,7 @@ ORDER = [
     "web.md",
     "microservices.md",
     "kafka.md",
+    "code-review.md",
     "testing.md",
     "devops.md",
     "system-design.md",
