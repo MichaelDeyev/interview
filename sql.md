@@ -916,6 +916,30 @@ ORDER BY total_amount DESC;
 Если фильтровать в WHERE после соединения по клиенту, единственная строка с CANCELLED исчезнет. Даже OR o.id IS NULL не спасёт её, поскольку совпадение по клиенту уже было. При фильтре в ON совпадений нет и LEFT JOIN сохраняет покупателя с NULL справа. COUNT(o.id) даст 0, COUNT(*) даст 1, SUM даст NULL до COALESCE. Уточняй c.id, поскольку id есть в обеих таблицах. Проверь отсутствие заказов, только отменённые, ровно полночь 1 ноября и 1 декабря.
 </details>
 
+<details><summary>S-7. Две выполненные задачи и три премии у сотрудника. Сколько строк дадут два LEFT JOIN по employee_id? Как получить верные суммы с одним CTE?</summary>
+
+Каждая задача соединится с каждой премией сотрудника. Для часов 3 и 5 и премий 1000, 2000, 3000 получится 6 строк, 24 часа и 12000. SUM(DISTINCT amount) потеряет разные премии одинакового размера.
+
+Сначала получаем одну строку на сотрудника, включая тех, у кого нет задач. Внутри CTE алиас b ещё недоступен. Во внешнем запросе имя CTE нужно указать в FROM или JOIN. После присоединения премий готовые показатели задач повторяются, поэтому включаем их в GROUP BY и суммируем только премии.
+
+```sql
+WITH tasks_empl AS (
+    SELECT e.id, e.name, COUNT(t.id) AS task_count,
+           COALESCE(SUM(t.hours), 0) AS all_hours
+    FROM employees e
+    LEFT JOIN tasks t ON t.employee_id = e.id AND t.status = 'DONE'
+    GROUP BY e.id, e.name
+)
+SELECT a.id, a.name, a.task_count, a.all_hours,
+       COALESCE(SUM(b.amount), 0) AS bonus
+FROM tasks_empl a
+LEFT JOIN bonuses b ON b.employee_id = a.id
+GROUP BY a.id, a.name, a.task_count, a.all_hours;
+```
+
+Ожидаем 2 задачи, 8 часов и 6000. Без задач и премий получаем три нуля. Альтернатива — сгруппировать задачи и премии отдельно по employee_id в двух CTE, затем присоединить оба к employees без внешней группировки.
+</details>
+
 ## Где тренироваться
 
 - [sql-ex.ru](https://sql-ex.ru) — классический русскоязычный задачник.
