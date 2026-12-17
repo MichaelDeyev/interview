@@ -2079,6 +2079,38 @@ fun calculateTotalSpent(orders: List<Order>): Map<Long, BigDecimal> =
 Вызов groupingBy создаёт объект Grouping с источником и правилом выбора ключа. Обход запускает fold. Для каждого нового покупателя сумма начинается с нуля. Для одного покупателя с миллионом заказов на этапе суммирования достаточно одной текущей суммы. Во всей цепочке distinctBy всё ещё хранит уникальные идентификаторы.
 </details>
 
+<details><summary>6. Как за один проход выбрать последний успешный платёж каждого клиента? При равном времени побеждает больший id.</summary>
+
+Проверка — два SUCCESS одного клиента с одним временем и id 10, 20. В обоих порядках входа ожидаем 20. Более поздний FAILED игнорируем. Если успешных платежей нет, результат пуст. maxByOrNull по одному createdAt при равенстве оставляет первый максимум. В варианте с groupBy достаточно заменить последующие map и toMap на mapValues { (_, group) -> group.maxWith(byTimeThenId) }. Группы непустые.
+
+```kotlin
+fun getLastSuccessfulPayments(payments: List<Payment>): Map<Long, Payment> {
+    val byTimeThenId = compareBy<Payment> { it.createdAt }.thenBy { it.id }
+    return payments.asSequence()
+        .filter { it.status == PaymentStatus.SUCCESS }
+        .groupingBy { it.customerId }
+        .reduce { _, best, next -> maxOf(best, next, byTimeThenId) }
+}
+```
+
+Первый платёж каждой группы становится её текущим максимумом. Для следующих сравниваем время, затем id. Аналог на Java 17 для record Payment с Long id и customerId, со стандартными импортами java.util и java.util.function.
+
+```java
+Map<Long, Payment> getLastSuccessfulPayments(List<Payment> payments) {
+    var order = Comparator.comparing(Payment::createdAt).thenComparing(Payment::id);
+    Map<Long, Payment> result = new HashMap<>();
+    for (Payment p : payments) {
+        if (p.status() == PaymentStatus.SUCCESS) {
+            result.merge(p.customerId(), p, BinaryOperator.maxBy(order));
+        }
+    }
+    return result;
+}
+```
+
+В обоих вариантах ожидаемое время O(n), память O(k) для k клиентов с успешными платежами. Списки всех платежей не создаются.
+</details>
+
 ---
 
 # Алгоритмы и задачи на live coding
