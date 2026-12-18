@@ -1124,6 +1124,43 @@ CompletableFuture<List<Rate>> all = CompletableFuture
 
 Если поставить `join` в тот же `map`, что и `supplyAsync`, задачи выполнятся **последовательно**. Подробно — [java-core.md §16, вопрос 2](#java-core).
 
+#### Три HTTP-клиента и четыре вызова join
+
+Метод возвращает готовую карточку клиента. Три независимых блокирующих запроса запускаем заранее в выделенном пуле.
+
+```java
+public CustomerInfo getCustomerInfo(Long customerId) {
+    var ordersCF = CompletableFuture.supplyAsync(
+        () -> orderClient.get(customerId), pool);
+    var paymentsCF = CompletableFuture.supplyAsync(
+        () -> paymentClient.get(customerId), pool);
+    var bonusesCF = CompletableFuture.supplyAsync(
+        () -> bonusClient.get(customerId), pool);
+
+    return CompletableFuture
+        .allOf(ordersCF, paymentsCF, bonusesCF)
+        .thenApply(ignored -> new CustomerInfo(
+            ordersCF.join(),
+            paymentsCF.join(),
+            bonusesCF.join()
+        ))
+        .join();
+}
+```
+
+**Кто ждёт?** У CompletableFuture нет закреплённого за ним потока. Если результат ещё не готов, join ждёт в том потоке, который вызвал join. При готовом результате ожидания нет.
+
+| Время при трёх свободных потоках | Что происходит |
+|---|---|
+| 0 мс | Клиенты начинают работу. Вызывающий поток доходит до последнего join и ждёт карточку. |
+| 100 мс | Готовы заказы. Лямбда thenApply ещё не запускалась. |
+| 300 мс | Готовы платежи. Всё ещё ждём бонусы. |
+| 500 мс | Готовы бонусы. allOf завершается успешно. Теперь одна лямбда последовательно читает три готовых результата и создаёт карточку. |
+
+`allOf` возвращает `CompletableFuture<Void>`, поэтому аргумент лямбды не содержит данных. `thenApply` возвращает `CompletableFuture<CustomerInfo>`. Внешний join получает `CustomerInfo`. Если хотя бы один запрос завершился с ошибкой, после завершения всех трёх allOf завершится с ошибкой, лямбда не выполнится, а внешний join сообщит об ошибке через CompletionException.
+
+**Вариант для синхронного метода.** После тех же трёх supplyAsync можно сразу написать `return new CustomerInfo(ordersCF.join(), paymentsCF.join(), bonusesCF.join());`. Здесь первый же join может ждать, но остальные запросы уже запущены. При ошибке такой код может выйти раньше завершения остальных задач.
+
 #### Ошибки
 
 | Метод | Когда вызывается | Может заменить результат? | Когда брать |
