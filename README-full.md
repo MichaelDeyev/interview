@@ -1161,6 +1161,20 @@ public CustomerInfo getCustomerInfo(Long customerId) {
 
 **Вариант для синхронного метода.** После тех же трёх supplyAsync можно сразу написать `return new CustomerInfo(ordersCF.join(), paymentsCF.join(), bonusesCF.join());`. Здесь первый же join может ждать, но остальные запросы уже запущены. При ошибке такой код может выйти раньше завершения остальных задач.
 
+<details><summary>Как подставить BonusInfo.EMPTY при ошибке или таймауте только у бонусов, сохранив allOf?</summary>
+
+```java
+var bonusesCF = CompletableFuture
+    .supplyAsync(() -> bonusClient.get(customerId), pool)
+    .orTimeout(2, TimeUnit.SECONDS)
+    .exceptionally(ex -> BonusInfo.EMPTY);
+```
+
+Передай в allOf именно эту цепочку. При таймауте или ошибке клиента она вернёт запасное значение. Ошибки заказов и платежей останутся видны. Таймаут ограничивает ожидание бонусов с учётом очереди пула, но не прерывает сам HTTP-вызов.
+
+Для CompletableFuture&lt;BonusInfo&gt; обработчик exceptionally принимает исключение и возвращает BonusInfo. Запись exceptionally(CompletableFuture.completedFuture(...)) передаёт готовый Future вместо функции. Если функция возвращает новый Future, подходит exceptionallyCompose(ex -> reserveClient.getAsync(customerId)).
+</details>
+
 #### Ошибки
 
 | Метод | Когда вызывается | Может заменить результат? | Когда брать |
