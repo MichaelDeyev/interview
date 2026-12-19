@@ -315,3 +315,29 @@ fun getBestProducts(products: List<Product>): Map<Long, Product> =
 
 Проверка — у категории 100 два товара с id 1 и 2. Если победил второй, в результате ключ 100, значение — товар 2. Перестановка входных строк не должна менять победителя.
 </details>
+
+<details><summary>8. Начислить 5% за каждый заказ. Почему round(MathContext(2)) и округление после sumOf искажают результат?</summary>
+
+Событие содержит eventId, orderId, customerId, type и amount. Для каждого уникального заказа возможны одна покупка и один полный возврат. Дубли событий идентичны, порядок произвольный. За возвраты без покупки бонусов нет. Нулевые итоги исключаем.
+
+```kotlin
+fun calculateBonuses(events: List<BonusEvent>): Map<Long, BigDecimal> {
+    val rate = BigDecimal("0.05")
+    return events.asSequence()
+        .distinctBy { it.eventId }
+        .groupBy { it.orderId }
+        .values
+        .filter { group -> group.none { it.type == EventType.REFUND } }
+        .flatten()
+        .groupBy { it.customerId }
+        .mapValues { (_, purchases) ->
+            purchases.sumOf { it.amount.multiply(rate).setScale(2, RoundingMode.HALF_UP) }
+        }
+        .filterValues { it.signum() != 0 }
+}
+```
+
+- MathContext(2, HALF_UP) оставляет две значащие цифры. Бонус 123.4600 станет 120. Для двух знаков после запятой нужен setScale(2, HALF_UP).
+- Два заказа по 0.10 дают по 0.005 до округления, затем по 0.01. Итого 0.02. Если сначала сложить покупки, выйдет 0.01.
+- Единственная покупка на 0.01 даёт 0.00. Проверяй signum(), поскольку BigDecimal.equals учитывает scale и 0.00 не равен BigDecimal.ZERO по equals.
+</details>
