@@ -2252,6 +2252,21 @@ Map<Long, Payment> getLastSuccessfulPayments(List<Payment> payments) {
 В обоих вариантах ожидаемое время O(n), память O(k) для k клиентов с успешными платежами. Списки всех платежей не создаются.
 </details>
 
+<details><summary>7. Как выбрать лучший товар каждой категории по рейтингу, затем цене и id, сохранив categoryId в качестве ключа?</summary>
+
+Сначала назови смысл ключа. Одна запись на категорию, поэтому groupBy использует categoryId. После группировки ключи уже правильные. Метод mapValues заменяет каждый список одним товаром, сохраняя ключ. Вызов .values отбросил бы ключи, и их пришлось бы восстанавливать.
+
+```kotlin
+fun getBestProducts(products: List<Product>): Map<Long, Product> =
+    products.groupBy { it.categoryId }
+        .mapValues { (_, group) ->
+            group.maxWith(compareBy(Product::rating, Product::price, Product::id))
+        }
+```
+
+Проверка — у категории 100 два товара с id 1 и 2. Если победил второй, в результате ключ 100, значение — товар 2. Перестановка входных строк не должна менять победителя.
+</details>
+
 ---
 
 # Алгоритмы и задачи на live coding
