@@ -1126,6 +1126,18 @@ CompletableFuture<List<Rate>> all = CompletableFuture
 
 #### Три HTTP-клиента и четыре вызова join
 
+<details><summary>Почему supplyAsync(profileClient.get(id), pool) не компилируется, если get возвращает Profile?</summary>
+
+Первый аргумент должен быть функцией Supplier&lt;Profile&gt;. Выражение `profileClient.get(id)` имеет тип Profile. Запись `() -> profileClient.get(id)` передаёт действие для выполнения в пуле.
+
+```java
+Supplier<Profile> load = () -> profileClient.get(id);
+CompletableFuture<Profile> profile = CompletableFuture.supplyAsync(load, pool);
+```
+
+Ловушка — сначала выполнить `var p = profileClient.get(id);`, затем передать `() -> p`. Это скомпилируется, но вызывающий поток уже дождался HTTP-ответа. Внутри лямбды должен находиться сам блокирующий вызов.
+</details>
+
 Метод возвращает готовую карточку клиента. Три независимых блокирующих запроса запускаем заранее в выделенном пуле.
 
 ```java
