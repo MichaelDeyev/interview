@@ -7646,6 +7646,29 @@ GROUP BY a.id, a.name, a.task_count, a.all_hours;
 Две независимые связи 1:N (клиент — заказы и клиент — платежи) при прямом соединении дают все пары внутри клиента. При m заказах и n платежах, когда обе стороны непусты, каждая сумма заказа повторяется n раз, платежа — m раз. Для самопроверки бери разные m и n.
 </details>
 
+<details><summary>S-9. Как начислить бонус один раз через INSERT внутри WITH? Почему двух команд в транзакции с ON CONFLICT DO NOTHING мало?</summary>
+
+В PostgreSQL внутри WITH можно изменять данные. Для внешнего запроса именем CTE обозначены строки из RETURNING. Без RETURNING вставка выполнится, но использовать её результат в FROM нельзя.
+
+```sql
+WITH inserted AS (
+    INSERT INTO bonus_inbox (order_id, customer_id, amount)
+    VALUES (:orderId, :customerId, :amount)
+    ON CONFLICT (order_id) DO NOTHING
+    RETURNING customer_id, amount
+)
+UPDATE bonus_accounts AS a
+SET balance = a.balance + i.amount
+FROM inserted AS i
+WHERE a.customer_id = i.customer_id
+RETURNING a.balance;
+```
+
+Для одного начисления на заказ нужен UNIQUE или PRIMARY KEY на order_id. Счёт существует, customer_id в bonus_accounts уникален. Новая запись даёт строку для UPDATE, дубль даёт пустой результат. Отдельный безусловный UPDATE после DO NOTHING сработал бы в обоих случаях. Если счёт может отсутствовать, проверь этот случай отдельно — ноль обновлений сам по себе не откатывает вставку.
+
+[PostgreSQL — изменение данных в WITH](https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-MODIFYING)
+</details>
+
 ## Где тренироваться
 
 - [sql-ex.ru](https://sql-ex.ru) — классический русскоязычный задачник.
