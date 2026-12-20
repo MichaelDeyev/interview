@@ -7669,6 +7669,45 @@ RETURNING a.balance;
 [PostgreSQL — изменение данных в WITH](https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-MODIFYING)
 </details>
 
+<details><summary>S-10. Отчёт по продавцам за месяц. Как посчитать оплаченные заказы с несколькими частичными возвратами и проверить план?</summary>
+
+Внутри CTE одна строка соответствует заказу. Заказ на 1000 с возвратами 200 и 300 после JOIN даёт две строки. Суммируем возвраты, а цену заказа берём один раз. SUM(DISTINCT amount) по продавцу потеряет разные заказы одинаковой стоимости. Статус заказа в ON у LEFT JOIN с возвратами исключит совпадения справа, но сохранит отменённый заказ слева.
+
+```sql
+WITH orders_refunds AS (
+    SELECT o.id AS order_id, o.seller_id,
+           o.amount AS order_amount,
+           COALESCE(SUM(r.amount), 0) AS total_refund
+    FROM orders o
+    LEFT JOIN refunds r ON r.order_id = o.id AND r.status = 'SUCCESS'
+    WHERE o.status = 'PAID'
+      AND o.created_at >= '2026-11-01'
+      AND o.created_at <  '2026-12-01'
+    GROUP BY o.id, o.seller_id, o.amount
+)
+SELECT s.id AS seller_id, s.name AS seller_name,
+       COUNT(x.order_id) AS orders_count,
+       COALESCE(SUM(x.order_amount), 0) AS orders_amount,
+       COALESCE(SUM(x.total_refund), 0) AS refunds_amount,
+       COALESCE(SUM(x.order_amount - x.total_refund), 0) AS revenue
+FROM sellers s
+LEFT JOIN orders_refunds x ON x.seller_id = s.id
+GROUP BY s.id, s.name
+ORDER BY revenue DESC, s.id;
+```
+
+Для диагностики поставь перед WITH команду `EXPLAIN (ANALYZE, BUFFERS)`. ANALYZE исполняет запрос. Сравни Execution Time, оценку rows с actual rows, loops, shared hit/read, temp read/written. При нескольких loops фактические строки узла показаны в среднем за проход. Ищи имена реально прочитанных секций, Subplans Removed и never executed. Отсутствие лишних секций в плане возможно уже при планировании.
+
+Фильтр в ON может использовать индекс. Проверь кандидаты для небольшой доли подходящих строк. При больших выборках сканирование и хеш-соединение могут быть дешевле. Необходимость индексов оценивай по измерениям с учётом затрат на запись.
+
+```sql
+CREATE INDEX orders_paid_date ON orders (created_at) WHERE status = 'PAID';
+CREATE INDEX refunds_success_order ON refunds (order_id) WHERE status = 'SUCCESS';
+```
+
+Partition pruning исключает секции по границам ключа секционирования. Индекс для этого не обязателен. Для RANGE по created_at заранее продумай ключи: в PostgreSQL первичный ключ секционированной таблицы должен включать ключ секционирования. Один PRIMARY KEY (id) из исходной схемы так сохранить нельзя.
+</details>
+
 ## Где тренироваться
 
 - [sql-ex.ru](https://sql-ex.ru) — классический русскоязычный задачник.
